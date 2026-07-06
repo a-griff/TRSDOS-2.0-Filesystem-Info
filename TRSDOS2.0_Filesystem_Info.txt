@@ -1,0 +1,527 @@
+Model II TRSDOS 2.0 – File System Facts
+
+The disk contains 77 tracks.
+
+Each track contains 26 sectors.
+
+Sector numbering is 1 through 26.
+
+Sector 26 on every track is reserved and is not used for file data. It contains a fixed format-written pattern and is never part of allocation.
+
+Only sectors 1 through 25 are used for file storage.
+
+The unit of allocation is the granule.
+
+One granule is 5 consecutive sectors on a single track.
+
+Granules never cross track boundaries.
+
+Each track contains exactly 5 allocatable granules.
+
+Granules on a track are:
+
+sectors 1–5
+sectors 6–10
+sectors 11–15
+sectors 16–20
+sectors 21–25
+
+Track 0 is the boot track and is not used for normal file allocation.
+
+Track 44 contains the directory and GAP and is not used for file data.
+
+Track 52 is reserved for system use and is not used for normal file allocation.
+
+File allocation begins at track 1 and proceeds through available tracks, skipping reserved tracks.
+
+Files are stored in granules and are always aligned to granule boundaries.
+
+The directory defines all file allocation.
+
+Each file has a directory entry.
+
+Directory entries are 64 bytes in size.
+
+The directory stores file metadata including name, size, timestamps, and allocation information.
+
+File allocation is stored as extents in the directory.
+
+An extent is a description of one or more contiguous granules located on a single track. Each extent tells the system where a portion of a file is stored.
+
+An extent consists of two bytes. The first byte specifies the track. The second byte encodes both the starting position within the track and the number of contiguous granules.
+
+The starting position within the track is always aligned to a granule boundary, meaning it corresponds to one of the following sector ranges:
+
+sectors 1–5
+sectors 6–10
+sectors 11–15
+sectors 16–20
+sectors 21–25
+
+The extent also specifies how many consecutive granules are used starting from that position.
+
+Extents do not cross tracks. If a file continues onto another track, a new extent is used.
+
+A file may contain multiple extents if its data is fragmented or spans multiple tracks.
+
+File size is stored in the directory entry.
+
+The GAP (Granule Allocation Map) is a bit-level map of granule usage.
+
+Each bit in the GAP represents one granule.
+
+A bit value of 1 indicates the granule is allocated.
+
+A bit value of 0 indicates the granule is free.
+
+The active allocation bitmap in the GAP begins at offset 0x60.
+
+Track 0 granules are pre-marked as allocated in the GAP on a formatted disk.
+
+The GAP also contains non-allocation control data and fixed values that must be ignored when interpreting allocation.
+
+Deleting a file removes its directory entry and frees its granules in the GAP.
+
+Deleting a file does not erase its data from disk.
+
+File data remains in sectors until overwritten by new allocations.
+
+The filesystem is directory-driven. Allocation and file structure are determined from the directory, not from GAP or raw sector contents.
+
+
+
+
+Section II – The Directory (Model II TRSDOS 2.0)
+
+The directory is the authoritative structure that defines all files on the disk. It contains one fixed-size entry per file. All file metadata and allocation information is stored here.
+
+The primary directory is located on track 44.
+
+A backup copy of the directory is located on track 52.
+
+Sector 1 of track 44 contains the GAP. The remaining sectors on track 44 contain directory entries.
+
+Track 52 contains the backup directory copy.
+
+Each directory entry is 64 bytes long.
+
+When documenting or decoding the filesystem, track 44 should be treated as the primary working directory and track 52 should be treated as the backup directory.
+
+Track 44 and track 52 are reserved for filesystem structures and are not used for normal file data allocation.
+
+Directory Entry Layout (64 bytes)
+
+Offsets are relative to the start of the entry.
+
+0x00–0x04
+Entry control / system fields. Not required for basic decoding.
+
+0x05–0x0C
+Filename (8 bytes, ASCII, space-padded)
+
+0x0D–0x0F
+Extension (3 bytes, ASCII, space-padded)
+
+0x10–0x11
+Update password hash (little-endian). Value 0x4296 indicates no password.
+
+0x12–0x13
+Access password hash (little-endian). Value 0x4296 indicates no password.
+
+0x14–0x15
+File size in sectors (little-endian)
+
+0x16–0x35
+Extent list (16 entries, 2 bytes each)
+
+0x36–0x38
+Creation date (3 bytes)
+
+0x39
+Protection level
+
+0x3A–0x3C
+Update date (3 bytes)
+
+0x3D–0x3F
+Unused / padding
+
+Filename Storage
+
+The filename is stored as two separate fields:
+
+Name: 8 characters
+Extension: 3 characters
+
+Both are ASCII and padded with spaces.
+
+Example:
+
+MAP1 TXT
+
+File Size
+
+Stored at offsets 0x14–0x15.
+
+This is a 16-bit little-endian value.
+
+Units are sectors.
+
+Extents
+
+The extent list begins at offset 0x16.
+
+Each extent is a 2-byte pair:
+
+Byte 1 = track number
+Byte 2 = packed field containing start position and length
+
+Each extent defines a contiguous region of granules on a single track.
+
+Extent Decoding
+
+Given the second byte value:
+
+start_granule = byte / 0x20
+length = (byte % 0x20) + 1
+
+Where start_granule is the granule position within the track and length is the number of contiguous granules.
+
+Granules map to sectors as follows:
+
+sector_start = (start_granule × 5) + 1
+sector_end = sector_start + (length × 5) - 1
+
+Extent Properties
+
+An extent is always on a single track.
+
+An extent covers one or more contiguous granules.
+
+An extent never crosses tracks.
+
+If a file spans multiple tracks, it uses multiple extents.
+
+End of Extent List
+
+The extent list is terminated by:
+
+FF FF
+
+All extent entries after that point are unused.
+
+Example
+
+If an extent contains:
+
+Track = 1
+Byte = 0x00
+
+Then:
+
+start_granule = 0
+length = 1
+
+This maps to:
+
+Track 1, sectors 1–5
+
+Dates
+
+Creation date is stored at offsets 0x36–0x38.
+
+Update date is stored at offsets 0x3A–0x3C.
+
+Each date is stored as:
+
+Byte 1 = year offset from 1900
+Byte 2 = month
+Byte 3 = day
+
+Example:
+
+52 04 0F = 1982-04-15
+
+Protection Level
+
+Stored at offset 0x39.
+
+How Files Are Located
+
+To read a file:
+
+Locate its directory entry in the primary directory on track 44.
+Decode its extents.
+Convert each extent to track and sector ranges.
+Read those sectors.
+
+The backup directory on track 52 exists as a secondary copy of the same file metadata.
+
+Key Rules
+
+The directory defines all file allocation.
+
+Track 44 contains the primary directory.
+
+Track 52 contains the backup directory.
+
+Track 44 and track 52 are not used for normal file data allocation.
+
+Extents define where file data resides.
+
+The disk contains only raw data in file sectors; file structure is defined by the directory.
+
+A file exists only if it has a valid directory entry.
+
+One-line summary
+
+The directory is a 64-byte-entry file table stored primarily on track 44, with a backup copy on track 52, and it defines every file’s name, size, timestamps, and extents.
+
+
+
+Section III – The GAP (Granule Allocation Map)
+Model II TRSDOS 2.0
+
+The GAP is the structure that tracks which granules on the disk are in use.
+
+It is located at:
+
+Track 44, Sector 1
+
+This sector is 256 bytes and contains both allocation data and non-allocation control data.
+
+Purpose
+
+The GAP is used to determine which granules are free or allocated.
+
+It is not authoritative. The directory defines actual file allocation. The GAP is a supporting structure used for allocation decisions.
+
+Granule Representation
+
+Each granule on the disk is represented by one bit in the GAP.
+
+Bit value meanings:
+
+1 = granule allocated
+0 = granule free
+
+Each byte in the GAP represents 8 granules.
+
+Location of Allocation Bitmap
+
+The active allocation bitmap begins at offset:
+
+0x60
+
+Bytes before 0x60 are control or system data and must not be used for allocation decoding.
+
+Reserved Granules
+
+On a freshly formatted disk:
+
+offset 0x60 = 1F
+
+This means the first 5 granules are marked allocated.
+
+These correspond to Track 0, which is reserved for boot and system use.
+
+Granule Index Calculation
+
+To convert a GAP bit to a granule index:
+
+Given:
+
+B = byte offset
+b = bit position (0–7, least significant bit first)
+
+Compute:
+
+G = ((B - 0x60) × 8) + b
+
+Granule to Disk Mapping
+
+Each track contains 5 granules.
+
+Given granule index G:
+
+track = 1 + (G / 5)
+granule_in_track = G % 5
+
+sector_start = (granule_in_track × 5) + 1
+sector_end = sector_start + 4
+
+Sector 26 is never used.
+
+Example
+
+If:
+
+offset = 0x61
+bit = 0
+
+Then:
+
+G = 0
+
+This maps to:
+
+Track 1, sectors 1–5
+
+Allocation Behavior
+
+When a file is created:
+
+The directory entry is written with extents.
+
+The corresponding granules are marked in the GAP.
+
+When a file is deleted:
+
+The directory entry is removed.
+
+The corresponding bits in the GAP are cleared.
+
+The sector data itself is not erased.
+
+Non-Allocation Data in GAP
+
+The GAP contains fixed and control values outside the active bitmap.
+
+Examples include:
+
+offset 0x00–0x5F → control data
+offset 0x8C → 5F
+offset 0x94 → 3F
+offset 0xAD–0xAE → 2C 02
+
+These values are present on a freshly formatted disk and do not represent file allocation.
+
+They must be ignored when interpreting the allocation bitmap.
+
+Consistency
+
+The GAP must be consistent with the directory.
+
+If inconsistencies exist:
+
+The directory is considered correct.
+
+The GAP may be reconstructed from directory extents if necessary.
+
+Practical Use
+
+The GAP can be used to:
+
+find free granules
+estimate free space
+
+It should not be used to determine file layout.
+
+Key Rules
+
+Only bits at offset 0x60 and above represent allocation.
+
+Track 0 granules are always marked allocated.
+
+Sector 26 is never part of any granule.
+
+Granules are always 5 sectors.
+
+Allocation proceeds linearly from track 1 upward.
+
+The directory defines allocation; the GAP reflects it.
+
+One-line summary
+
+The GAP is a bit-level map starting at offset 0x60 where each bit represents a 5-sector granule, with Track 0 pre-marked as used and all file allocation determined by the directory.
+
+
+Section IV – HIT (Hash Index Table)
+Model II TRSDOS 2.0
+
+The HIT is a lookup structure used to accelerate filename searches in the directory.
+
+It is not required for correctness of the filesystem. The directory alone is sufficient to locate files.
+
+Purpose
+
+The HIT provides a fast way to locate directory entries by name.
+
+Without the HIT, the system would need to scan the entire directory sequentially.
+
+Location
+
+The HIT is stored in the directory area on:
+
+Track 44
+
+It occupies specific sectors separate from the GAP and directory entries.
+
+A corresponding copy exists with the backup directory on:
+
+Track 52
+
+Structure
+
+The HIT is a table of entries indexed by a hash derived from the filename.
+
+Each entry in the table points to one or more directory entries.
+
+The exact hash function and entry format are not required to decode the filesystem or to build a working reader/writer.
+
+Behavior
+
+When a file is created:
+
+A directory entry is written
+The GAP is updated
+The HIT is updated to include the new filename
+
+When a file is deleted:
+
+The directory entry is removed
+The GAP is updated
+The HIT entry is cleared or updated
+
+Non-Authoritative Role
+
+The HIT does not define files.
+
+It only provides an index into the directory.
+
+If the HIT is incorrect or missing:
+
+The filesystem can still be read by scanning the directory
+Files can still be located and accessed
+
+Consistency
+
+The HIT should reflect the contents of the directory.
+
+If inconsistencies occur:
+
+The directory is the authoritative source.
+
+The HIT may be rebuilt from the directory entries.
+
+Practical Implications
+
+For filesystem decoding or writing tools:
+
+The HIT can be ignored for basic functionality
+A correct implementation should rebuild or update the HIT for compatibility
+
+Key Rules
+
+The HIT is an index, not storage.
+
+The directory defines all files.
+
+The GAP defines allocation.
+
+The HIT only accelerates lookup.
+
+One-line summary
+
+The HIT is a non-essential hash-based index stored alongside the directory that speeds up filename lookup but does not define file existence or allocation.
+
